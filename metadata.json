@@ -1,0 +1,6 @@
+{
+  "name": "Zimbabwe Maids Centre",
+  "description": "Your Number 1 Online Placement Agency — online domestic employment marketplace, home services platform, and business management system for Zimbabwe.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

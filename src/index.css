@@ -1,0 +1,220 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-zmc-orange: var(--zmc-orange);
+  --color-zmc-orange-hover: var(--zmc-orange-hover);
+  --color-zmc-orange-soft: var(--zmc-orange-soft);
+  --color-zmc-green: var(--zmc-green);
+  --color-zmc-green-hover: var(--zmc-green-hover);
+  --color-zmc-green-soft: var(--zmc-green-soft);
+  --color-zmc-ink: var(--zmc-ink);
+  --color-zmc-ink-secondary: var(--zmc-ink-secondary);
+  --color-zmc-ink-muted: var(--zmc-ink-muted);
+  --color-zmc-surface: var(--zmc-surface);
+  --color-zmc-canvas: var(--zmc-canvas);
+  --color-zmc-line: var(--zmc-line);
+}
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --zmc-orange: #ea580c;
+  --zmc-orange-hover: #c2410c;
+  --zmc-orange-soft: #fff7ed;
+  --zmc-green: #15803d;
+  --zmc-green-hover: #166534;
+  --zmc-green-soft: #f0fdf4;
+  --zmc-ink: #111827;
+  --zmc-ink-secondary: #374151;
+  --zmc-ink-muted: #6b7280;
+  --zmc-surface: #ffffff;
+  --zmc-canvas: #f8fafc;
+  --zmc-line: #e5e7eb;
+  --zmc-tint-overlay: transparent;
+  --zmc-media-filter: none;
+  --zmc-btn-dark-bg: #111827;
+  --zmc-btn-dark-fg: #ffffff;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --zmc-orange: #fb923c;
+  --zmc-orange-hover: #f97316;
+  --zmc-orange-soft: #2b1a10;
+  --zmc-green: #4ade80;
+  --zmc-green-hover: #22c55e;
+  --zmc-green-soft: #102419;
+  --zmc-ink: #f1f5f9;
+  --zmc-ink-secondary: #cbd5e1;
+  --zmc-ink-muted: #94a3b8;
+  --zmc-surface: #0f1620;
+  --zmc-canvas: #16202c;
+  --zmc-line: #273445;
+  --zmc-tint-overlay: transparent;
+  --zmc-media-filter: brightness(0.92) contrast(0.98);
+  --zmc-btn-dark-bg: #f1f5f9;
+  --zmc-btn-dark-fg: #0f1620;
+}
+
+[data-theme="eyecare"] {
+  color-scheme: light;
+  --zmc-orange: #c25518;
+  --zmc-orange-hover: #9a4010;
+  --zmc-orange-soft: #efe2cb;
+  --zmc-green: #2a6b3f;
+  --zmc-green-hover: #1f5330;
+  --zmc-green-soft: #e0ead9;
+  --zmc-ink: #322b22;
+  --zmc-ink-secondary: #504639;
+  --zmc-ink-muted: #766a59;
+  --zmc-surface: #f6efe2;
+  --zmc-canvas: #ece2cf;
+  --zmc-line: #d6c8ae;
+  --zmc-tint-overlay: rgba(240, 198, 128, 0.11);
+  --zmc-media-filter: brightness(0.94) sepia(0.1) contrast(0.96);
+  --zmc-btn-dark-bg: #322b22;
+  --zmc-btn-dark-fg: #f6efe2;
+}
+
+[data-theme="eyecare"][data-eyecare-level="soft"] {
+  --zmc-tint-overlay: rgba(240, 198, 128, 0.06);
+  --zmc-media-filter: brightness(0.97) sepia(0.05);
+}
+
+[data-theme="eyecare"][data-eyecare-level="warm"] {
+  --zmc-tint-overlay: rgba(235, 184, 102, 0.13);
+  --zmc-media-filter: brightness(0.92) sepia(0.12) contrast(0.95);
+}
+
+[data-theme="eyecare"][data-eyecare-level="night"] {
+  --zmc-surface: #ece0c9;
+  --zmc-canvas: #e1d3b9;
+  --zmc-line: #c7b595;
+  --zmc-tint-overlay: rgba(224, 160, 74, 0.18);
+  --zmc-media-filter: brightness(0.86) sepia(0.18) contrast(0.93);
+}
+
+[data-comfort-text="large"] {
+  font-size: 17.5px;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--color-zmc-surface);
+    color: var(--color-zmc-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  body {
+    overflow-x: clip;
+    background-color: var(--color-zmc-surface);
+    color: var(--color-zmc-ink);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    &:focus-visible {
+      outline: 2px solid var(--color-zmc-orange);
+      outline-offset: 2px;
+    }
+  }
+}
+
+/* Keep dark-ink primary buttons high contrast in Dark & Eye Care modes */
+[data-theme="dark"] .bg-zmc-ink.text-white,
+[data-theme="eyecare"] .bg-zmc-ink.text-white {
+  background-color: var(--zmc-btn-dark-bg);
+  color: var(--zmc-btn-dark-fg);
+}
+
+.zmc-footer {
+  background-color: #111827;
+  color: #f9fafb;
+}
+[data-theme="dark"] .zmc-footer {
+  background-color: #090e15;
+  color: #f1f5f9;
+}
+[data-theme="eyecare"] .zmc-footer {
+  background-color: #261f17;
+  color: #f6efe2;
+}
+
+/* Keep white button text crisp on softened Dark Mode accents */
+[data-theme="dark"] .bg-zmc-orange.text-white {
+  background-color: #ea580c;
+  color: #ffffff;
+}
+[data-theme="dark"] .bg-zmc-orange.text-white:hover {
+  background-color: #c2410c;
+}
+[data-theme="dark"] .bg-zmc-green.text-white {
+  background-color: #15803d;
+  color: #ffffff;
+}
+[data-theme="dark"] .bg-zmc-green.text-white:hover {
+  background-color: #166534;
+}
+
+/* Gentle photo softening in Dark & Eye Care modes */
+[data-theme="dark"] img,
+[data-theme="eyecare"] img {
+  filter: var(--zmc-media-filter);
+  transition: filter 0.2s ease;
+}
+
+/* Blue-light warm filter veil (non-blocking, Eye Care mode only) */
+.zmc-eyecare-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  background-color: var(--zmc-tint-overlay);
+  mix-blend-mode: multiply;
+  transition: background-color 0.25s ease;
+}
+
+/* Hide scrollbars cleanly for horizontal category strip */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

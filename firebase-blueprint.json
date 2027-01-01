@@ -1,0 +1,515 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user account with RBAC role and subscription status timestamps.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "super_admin",
+            "recruitment_admin",
+            "finance_admin",
+            "employer",
+            "employee",
+            "service_provider"
+          ]
+        },
+        "accountCode": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "phone": { "type": "string", "maxLength": 40 },
+        "city": { "type": "string", "maxLength": 80 },
+        "suburb": { "type": "string", "maxLength": 80 },
+        "verified": { "type": "boolean" },
+        "employerSubStatus": { "type": "string", "enum": ["none", "pending", "active", "expired", "suspended"] },
+        "employeeFeaturedStatus": { "type": "string", "enum": ["none", "pending", "active", "expired", "suspended"] },
+        "applicationCredits": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator roster document keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "adminRole": { "type": "string", "enum": ["super_admin", "recruitment_admin", "finance_admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "adminRole", "createdAt"]
+    },
+    "EmployeePublic": {
+      "title": "EmployeePublic",
+      "description": "Publicly browseable domestic worker profile with NO private phone numbers, WhatsApp, ID numbers, or street addresses.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "employeeCode": { "type": "string", "maxLength": 40 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "age": { "type": "integer" },
+        "gender": { "type": "string", "enum": ["Female", "Male", "Other"] },
+        "city": { "type": "string", "maxLength": 80 },
+        "suburb": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 80 },
+        "experienceYears": { "type": "integer" },
+        "preferredSalaryMin": { "type": "number" },
+        "preferredSalaryMax": { "type": "number" },
+        "minAcceptableSalary": { "type": "number" },
+        "arrangement": { "type": "string", "maxLength": 60 },
+        "accommodation": { "type": "string", "maxLength": 60 },
+        "availabilityStatus": {
+          "type": "string",
+          "enum": [
+            "Available immediately",
+            "Available from a specified date",
+            "Currently employed",
+            "Temporarily unavailable",
+            "Under placement process",
+            "Successfully placed"
+          ]
+        },
+        "earliestStartDate": { "type": "string", "maxLength": 30 },
+        "preferredOffDays": { "type": "string", "maxLength": 60 },
+        "skills": { "type": "string", "maxLength": 400 },
+        "languages": { "type": "string", "maxLength": 200 },
+        "qualifications": { "type": "string", "maxLength": 300 },
+        "bio": { "type": "string", "maxLength": 800 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "verificationStatus": { "type": "string", "enum": ["Unverified", "Phone Verified", "ID Verified", "Reference Checked", "Documents Verified", "Fully Verified"] },
+        "isFeatured": { "type": "boolean" },
+        "ratingAvg": { "type": "number" },
+        "reviewCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "employeeCode", "displayName", "age", "city", "suburb", "category", "experienceYears", "availabilityStatus", "verificationStatus", "isFeatured", "createdAt", "updatedAt"]
+    },
+    "EmployeeContactPrivate": {
+      "title": "EmployeeContactPrivate",
+      "description": "Protected PII contact details and document metadata isolated from public profile reads.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "employeeCode": { "type": "string", "maxLength": 40 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "alternativeContact": { "type": "string", "maxLength": 60 },
+        "residentialAddress": { "type": "string", "maxLength": 240 },
+        "nationalIdMasked": { "type": "string", "maxLength": 40 },
+        "maritalStatus": { "type": "string", "maxLength": 40 },
+        "previousEmployer": { "type": "string", "maxLength": 200 },
+        "referencesText": { "type": "string", "maxLength": 500 },
+        "documentsSummary": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "employeeCode", "fullName", "phone", "whatsapp", "updatedAt"]
+    },
+    "Employer": {
+      "title": "Employer",
+      "description": "Registered employer or household client profile.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "clientCode": { "type": "string", "maxLength": 40 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "companyOrHousehold": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Individual household", "Company", "Hotel", "Lodge", "Organisation"] },
+        "phone": { "type": "string", "maxLength": 40 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "city": { "type": "string", "maxLength": 80 },
+        "suburb": { "type": "string", "maxLength": 80 },
+        "physicalAddress": { "type": "string", "maxLength": 240 },
+        "preferredContact": { "type": "string", "enum": ["Phone", "WhatsApp", "Email"] },
+        "verified": { "type": "boolean" },
+        "ratingAvg": { "type": "number" },
+        "reviewCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "clientCode", "fullName", "category", "city", "suburb", "createdAt", "updatedAt"]
+    },
+    "Job": {
+      "title": "Job",
+      "description": "Domestic employment vacancy posted by an employer.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "jobCode": { "type": "string", "maxLength": 40 },
+        "employerName": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 140 },
+        "city": { "type": "string", "maxLength": 80 },
+        "suburb": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 80 },
+        "employmentType": { "type": "string", "maxLength": 40 },
+        "accommodationType": { "type": "string", "maxLength": 40 },
+        "workersRequired": { "type": "integer" },
+        "preferredAgeRange": { "type": "string", "maxLength": 40 },
+        "salaryMin": { "type": "number" },
+        "salaryMax": { "type": "number" },
+        "bedrooms": { "type": "integer" },
+        "adults": { "type": "integer" },
+        "children": { "type": "integer" },
+        "workingHours": { "type": "string", "maxLength": 80 },
+        "offDays": { "type": "string", "maxLength": 80 },
+        "skillsRequired": { "type": "string", "maxLength": 400 },
+        "experienceRequired": { "type": "string", "maxLength": 120 },
+        "startDate": { "type": "string", "maxLength": 30 },
+        "instructions": { "type": "string", "maxLength": 800 },
+        "status": {
+          "type": "string",
+          "enum": ["Pending approval", "Active", "Applications received", "Under recruitment", "Filled", "Expired", "Cancelled"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "jobCode", "title", "employerName", "city", "suburb", "category", "employmentType", "accommodationType", "salaryMin", "status", "createdAt", "updatedAt"]
+    },
+    "Application": {
+      "title": "Application",
+      "description": "Job application submitted by an employee.",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "maxLength": 128 },
+        "jobTitle": { "type": "string", "maxLength": 140 },
+        "employerUid": { "type": "string", "maxLength": 128 },
+        "employeeUid": { "type": "string", "maxLength": 128 },
+        "employeeCode": { "type": "string", "maxLength": 40 },
+        "employeeName": { "type": "string", "maxLength": 100 },
+        "message": { "type": "string", "maxLength": 800 },
+        "feeAmount": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "waived"] },
+        "paymentRef": { "type": "string", "maxLength": 120 },
+        "status": {
+          "type": "string",
+          "enum": ["Submitted", "Received", "Under review", "Shortlisted", "Interview scheduled", "Selected", "Rejected", "Withdrawn", "Successfully placed"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["jobId", "jobTitle", "employerUid", "employeeUid", "employeeName", "message", "feeAmount", "paymentStatus", "status", "createdAt", "updatedAt"]
+    },
+    "Placement": {
+      "title": "Placement",
+      "description": "Confirmed placement linking employee, employer, and calculated placement fee.",
+      "type": "object",
+      "properties": {
+        "placementCode": { "type": "string", "maxLength": 40 },
+        "employeeCode": { "type": "string", "maxLength": 40 },
+        "employeeName": { "type": "string", "maxLength": 120 },
+        "employerName": { "type": "string", "maxLength": 120 },
+        "jobCategory": { "type": "string", "maxLength": 80 },
+        "placementDate": { "type": "string", "maxLength": 30 },
+        "startDate": { "type": "string", "maxLength": 30 },
+        "monthlySalary": { "type": "number" },
+        "feePercent": { "type": "number" },
+        "totalFee": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "balance": { "type": "number" },
+        "paymentDeadline": { "type": "string", "maxLength": 30 },
+        "guaranteeExpiryDate": { "type": "string", "maxLength": 30 },
+        "officerName": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["Pending payment", "Partially paid", "Paid", "Completed", "Replacement requested", "Cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["placementCode", "employeeName", "employerName", "jobCategory", "monthlySalary", "feePercent", "totalFee", "amountPaid", "balance", "status", "createdAt", "updatedAt"]
+    },
+    "FollowUp": {
+      "title": "FollowUp",
+      "description": "Post-placement CRM follow-up record.",
+      "type": "object",
+      "properties": {
+        "placementId": { "type": "string", "maxLength": 128 },
+        "placementCode": { "type": "string", "maxLength": 40 },
+        "employeeName": { "type": "string", "maxLength": 120 },
+        "employerName": { "type": "string", "maxLength": 120 },
+        "followUpDate": { "type": "string", "maxLength": 30 },
+        "nextFollowUpDate": { "type": "string", "maxLength": 30 },
+        "contactPerson": { "type": "string", "maxLength": 100 },
+        "method": { "type": "string", "enum": ["Phone", "WhatsApp", "Email", "Site Visit"] },
+        "feedback": { "type": "string", "maxLength": 600 },
+        "challenges": { "type": "string", "maxLength": 400 },
+        "actionRequired": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["Pending", "Completed", "Employer unavailable", "Employee unavailable", "Problem reported", "Escalated", "Resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["placementCode", "employeeName", "employerName", "followUpDate", "method", "status", "createdAt", "updatedAt"]
+    },
+    "Replacement": {
+      "title": "Replacement",
+      "description": "Guarantee replacement case record.",
+      "type": "object",
+      "properties": {
+        "placementCode": { "type": "string", "maxLength": 40 },
+        "originalEmployeeName": { "type": "string", "maxLength": 120 },
+        "employerName": { "type": "string", "maxLength": 120 },
+        "complaintDate": { "type": "string", "maxLength": 30 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "guaranteePeriodDays": { "type": "integer" },
+        "replacementEmployeeName": { "type": "string", "maxLength": 120 },
+        "refundStatus": { "type": "string", "enum": ["None", "Requested", "Approved", "Refunded", "Declined"] },
+        "status": { "type": "string", "enum": ["New request", "Under investigation", "Approved", "Candidate search", "Replacement available", "Completed", "Refund requested", "Closed"] },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["placementCode", "originalEmployeeName", "employerName", "complaintDate", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Financial ledger record for payments, subscriptions, placement fees, bookings, and refunds.",
+      "type": "object",
+      "properties": {
+        "txCode": { "type": "string", "maxLength": 40 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerId": { "type": "string", "maxLength": 60 },
+        "category": { "type": "string", "enum": ["Employee subscription", "Employer subscription", "Job application", "Placement fee", "Home services booking", "Other income", "Refund"] },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "gateway": { "type": "string", "enum": ["Paynow Zimbabwe", "EcoCash", "InnBucks", "Payoneer", "Bank Transfer", "Cash / Office"] },
+        "reference": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "paid", "failed", "refunded"] },
+        "relatedEntityId": { "type": "string", "maxLength": 128 },
+        "receiptNumber": { "type": "string", "maxLength": 40 },
+        "recordedBy": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txCode", "ownerUid", "customerName", "category", "amount", "currency", "gateway", "status", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Verified two-way rating and review between employers and employees.",
+      "type": "object",
+      "properties": {
+        "targetType": { "type": "string", "enum": ["employee", "employer", "service_provider"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetName": { "type": "string", "maxLength": 120 },
+        "reviewerUid": { "type": "string", "maxLength": 128 },
+        "reviewerName": { "type": "string", "maxLength": 120 },
+        "overallRating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["published", "flagged", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetType", "targetId", "targetName", "reviewerUid", "reviewerName", "overallRating", "comment", "status", "createdAt"]
+    },
+    "ServiceProvider": {
+      "title": "ServiceProvider",
+      "description": "ZMC Home Services registered service provider.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "providerCode": { "type": "string", "maxLength": 40 },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "ownerName": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "suburb": { "type": "string", "maxLength": 80 },
+        "basePrice": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 500 },
+        "availability": { "type": "string", "maxLength": 60 },
+        "verified": { "type": "boolean" },
+        "ratingAvg": { "type": "number" },
+        "reviewCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "providerCode", "businessName", "category", "city", "suburb", "basePrice", "unit", "verified", "createdAt", "updatedAt"]
+    },
+    "ServiceBooking": {
+      "title": "ServiceBooking",
+      "description": "Customer quote request or booking for ZMC Home Services.",
+      "type": "object",
+      "properties": {
+        "bookingCode": { "type": "string", "maxLength": 40 },
+        "providerId": { "type": "string", "maxLength": 128 },
+        "providerName": { "type": "string", "maxLength": 120 },
+        "providerOwnerUid": { "type": "string", "maxLength": 128 },
+        "customerUid": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "serviceCategory": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "maxLength": 160 },
+        "preferredDate": { "type": "string", "maxLength": 30 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "quotedPrice": { "type": "number" },
+        "commissionPercent": { "type": "number" },
+        "status": { "type": "string", "enum": ["Quote requested", "Quoted", "Booked", "In progress", "Completed", "Cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookingCode", "providerId", "providerName", "customerUid", "customerName", "serviceCategory", "location", "preferredDate", "status", "createdAt", "updatedAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Central admin-configurable pricing, commissions, validity, and gateway toggles.",
+      "type": "object",
+      "properties": {
+        "employeeSubPrice": { "type": "number" },
+        "employerSubPrice": { "type": "number" },
+        "placementFeePercent": { "type": "number" },
+        "jobApplicationFee": { "type": "number" },
+        "applicationPackagePrice": { "type": "number" },
+        "applicationPackageCount": { "type": "integer" },
+        "homeServiceCommissionPercent": { "type": "number" },
+        "jobAdFee": { "type": "number" },
+        "subscriptionDays": { "type": "integer" },
+        "guaranteePeriodDays": { "type": "integer" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["employeeSubPrice", "employerSubPrice", "placementFeePercent", "jobApplicationFee", "homeServiceCommissionPercent", "subscriptionDays", "guaranteePeriodDays", "currency", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable admin audit log recording pricing, policy, and verification updates.",
+      "type": "object",
+      "properties": {
+        "changedByUid": { "type": "string", "maxLength": 128 },
+        "changedByEmail": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "maxLength": 120 },
+        "settingKey": { "type": "string", "maxLength": 80 },
+        "oldValue": { "type": "string", "maxLength": 240 },
+        "newValue": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["changedByUid", "changedByEmail", "action", "createdAt"]
+    },
+    "CommsTemplates": {
+      "title": "CommsTemplates",
+      "description": "Admin-editable WhatsApp and reminder message templates stored at settings/comms.",
+      "type": "object",
+      "properties": {
+        "employerRenewal": { "type": "string", "maxLength": 1000 },
+        "employeeRenewal": { "type": "string", "maxLength": 1000 },
+        "placementBalance": { "type": "string", "maxLength": 1000 },
+        "interviewInvite": { "type": "string", "maxLength": 1000 },
+        "followUpCheckIn": { "type": "string", "maxLength": 1000 },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employerRenewal", "employeeRenewal", "placementBalance", "interviewInvite", "followUpCheckIn", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Admin broadcast notice displayed on the homepage when active.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 120 },
+        "message": { "type": "string", "maxLength": 600 },
+        "audience": { "type": "string", "enum": ["All users", "Employers", "Job seekers", "Service providers"] },
+        "tone": { "type": "string", "enum": ["info", "success", "warning"] },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "audience", "tone", "active", "createdAt", "updatedAt"]
+    },
+    "AiSettings": {
+      "title": "AiSettings",
+      "description": "Admin AI feature toggles, model choice, briefing tone, and custom instructions at settings/ai.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "briefEnabled": { "type": "boolean" },
+        "screeningAssistEnabled": { "type": "boolean" },
+        "copyAssistEnabled": { "type": "boolean" },
+        "model": { "type": "string", "enum": ["gemini-helium", "gemini-3.5-flash-lite"] },
+        "tone": { "type": "string", "enum": ["executive", "concise", "detailed"] },
+        "customInstructions": { "type": "string", "maxLength": 600 },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "briefEnabled", "screeningAssistEnabled", "copyAssistEnabled", "model", "tone", "updatedAt"]
+    },
+    "CategoriesSettings": {
+      "title": "CategoriesSettings",
+      "description": "Managed domestic worker and home service category lists stored at settings/categories.",
+      "type": "object",
+      "properties": {
+        "domesticCategories": { "type": "array", "items": { "type": "string" } },
+        "homeServiceCategories": { "type": "array", "items": { "type": "string" } },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["domesticCategories", "homeServiceCategories", "updatedAt"]
+    },
+    "CmsSettings": {
+      "title": "CmsSettings",
+      "description": "Editable public page copy (Home hero, About, How It Works, Contact, Footer) stored at settings/cms.",
+      "type": "object",
+      "properties": {
+        "heroEyebrow": { "type": "string", "maxLength": 160 },
+        "heroHeadline": { "type": "string", "maxLength": 160 },
+        "heroSubheadline": { "type": "string", "maxLength": 400 },
+        "howItWorksSubtitle": { "type": "string", "maxLength": 280 },
+        "aboutHeading": { "type": "string", "maxLength": 180 },
+        "aboutParagraph1": { "type": "string", "maxLength": 800 },
+        "aboutParagraph2": { "type": "string", "maxLength": 800 },
+        "contactAddress": { "type": "string", "maxLength": 200 },
+        "contactEmail": { "type": "string", "maxLength": 200 },
+        "contactHours": { "type": "string", "maxLength": 120 },
+        "contactWhatsAppNote": { "type": "string", "maxLength": 400 },
+        "footerTagline": { "type": "string", "maxLength": 200 },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["heroEyebrow", "heroHeadline", "heroSubheadline", "aboutHeading", "aboutParagraph1", "aboutParagraph2", "contactAddress", "contactEmail", "contactHours", "updatedAt"]
+    },
+    "AdBanner": {
+      "title": "AdBanner",
+      "description": "Sponsored advertisement or partner banner displayed on public pages.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 280 },
+        "sponsor": { "type": "string", "maxLength": 100 },
+        "slot": { "type": "string", "enum": ["homepage_banner", "workers_top", "jobs_top", "services_top"] },
+        "ctaLabel": { "type": "string", "maxLength": 40 },
+        "targetUrl": { "type": "string", "maxLength": 300 },
+        "pricePaid": { "type": "number" },
+        "active": { "type": "boolean" },
+        "expiresAt": { "type": "string", "maxLength": 30 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "sponsor", "slot", "ctaLabel", "targetUrl", "active", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserAccount" }, "description": "User profiles and RBAC role records" },
+    "/admins/{uid}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Trusted admin role assignments" },
+    "/employees/{employeeId}": { "schema": { "$ref": "#/entities/EmployeePublic" }, "description": "Public domestic worker directory profiles" },
+    "/employeeContacts/{employeeId}": { "schema": { "$ref": "#/entities/EmployeeContactPrivate" }, "description": "Protected PII isolated behind active employer subscription or admin role" },
+    "/employers/{employerId}": { "schema": { "$ref": "#/entities/Employer" }, "description": "Registered employer CRM profiles" },
+    "/jobs/{jobId}": { "schema": { "$ref": "#/entities/Job" }, "description": "Public domestic job vacancies" },
+    "/applications/{applicationId}": { "schema": { "$ref": "#/entities/Application" }, "description": "Employee job applications" },
+    "/placements/{placementId}": { "schema": { "$ref": "#/entities/Placement" }, "description": "Successful placements and fee tracking" },
+    "/followUps/{followUpId}": { "schema": { "$ref": "#/entities/FollowUp" }, "description": "Post-placement CRM follow-ups" },
+    "/replacements/{replacementId}": { "schema": { "$ref": "#/entities/Replacement" }, "description": "Guarantee replacement cases" },
+    "/transactions/{txId}": { "schema": { "$ref": "#/entities/Transaction" }, "description": "Financial ledger transactions" },
+    "/reviews/{reviewId}": { "schema": { "$ref": "#/entities/Review" }, "description": "Two-way ratings and reviews" },
+    "/serviceProviders/{providerId}": { "schema": { "$ref": "#/entities/ServiceProvider" }, "description": "ZMC Home Services providers" },
+    "/serviceBookings/{bookingId}": { "schema": { "$ref": "#/entities/ServiceBooking" }, "description": "ZMC Home Services bookings and quote requests" },
+    "/settings/{settingId}": { "schema": { "$ref": "#/entities/SystemSettings" }, "description": "Configurable settings: pricing, comms, ai, categories, cms" },
+    "/ads/{adId}": { "schema": { "$ref": "#/entities/AdBanner" }, "description": "Sponsored ads and monetised placement banners" },
+    "/announcements/{announcementId}": { "schema": { "$ref": "#/entities/Announcement" }, "description": "Homepage broadcast notices and agency announcements" },
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable audit trail for admin configuration changes" }
+  }
+}

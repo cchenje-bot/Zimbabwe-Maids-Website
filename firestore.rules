@@ -1,0 +1,1089 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Primitives & RBAC Helpers
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'cchenje@gmail.com';
+    }
+
+    function isAdminRecord() {
+      return isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedAdmin() || (
+        isAdminRecord() &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.adminRole == 'super_admin'
+      );
+    }
+
+    function isRecruitmentAdmin() {
+      return isSuperAdmin() || (
+        isAdminRecord() &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.adminRole == 'recruitment_admin'
+      );
+    }
+
+    function isFinanceAdmin() {
+      return isSuperAdmin() || (
+        isAdminRecord() &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.adminRole == 'finance_admin'
+      );
+    }
+
+    function isAnyAdmin() {
+      return isSuperAdmin() || isAdminRecord();
+    }
+
+    function hasActiveEmployerSub() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.employerSubStatus == 'active' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.employerSubExpiresAt is timestamp &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.employerSubExpiresAt > request.time;
+    }
+
+    function hasActiveServiceContactSub() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.serviceContactSubStatus == 'active' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.serviceContactSubExpiresAt is timestamp &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.serviceContactSubExpiresAt > request.time;
+    }
+
+    function strBetween(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function optStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function optBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function optDocUrl(data, key) {
+      return !(key in data) || (
+        data[key] is string && (
+          data[key] == '' ||
+          (data[key].size() <= 500 && data[key].matches('^(https?://|/).*')) ||
+          (data[key].size() <= 150000 && data[key].matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        )
+      );
+    }
+
+    function optNum(data, key, minVal, maxVal) {
+      return !(key in data) || ((data[key] is int || data[key] is float) && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'accountCode', 'phone', 'city', 'suburb',
+          'verified', 'employerSubStatus', 'employerSubExpiresAt',
+          'employeeFeaturedStatus', 'employeeFeaturedExpiresAt',
+          'serviceContactSubStatus', 'serviceContactSubExpiresAt',
+          'applicationCredits', 'createdAt', 'updatedAt'
+        ]) &&
+        strBetween(data.uid, 1, 128) &&
+        strBetween(data.email, 3, 200) &&
+        strBetween(data.displayName, 1, 120) &&
+        data.role in ['super_admin', 'recruitment_admin', 'finance_admin', 'employer', 'employee', 'service_provider'] &&
+        optStr(data, 'accountCode', 40) &&
+        optStr(data, 'phone', 40) &&
+        optStr(data, 'city', 80) &&
+        optStr(data, 'suburb', 80) &&
+        (!( 'verified' in data ) || data.verified is bool) &&
+        (!( 'employerSubStatus' in data ) || data.employerSubStatus in ['none', 'pending', 'active', 'expired', 'suspended']) &&
+        (!( 'employerSubExpiresAt' in data ) || data.employerSubExpiresAt is timestamp || data.employerSubExpiresAt == null) &&
+        (!( 'employeeFeaturedStatus' in data ) || data.employeeFeaturedStatus in ['none', 'pending', 'active', 'expired', 'suspended']) &&
+        (!( 'employeeFeaturedExpiresAt' in data ) || data.employeeFeaturedExpiresAt is timestamp || data.employeeFeaturedExpiresAt == null) &&
+        (!( 'serviceContactSubStatus' in data ) || data.serviceContactSubStatus in ['none', 'pending', 'active', 'expired', 'suspended']) &&
+        (!( 'serviceContactSubExpiresAt' in data ) || data.serviceContactSubExpiresAt is timestamp || data.serviceContactSubExpiresAt == null) &&
+        optNum(data, 'applicationCredits', 0, 10000);
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'adminRole', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'adminRole', 'createdAt']) &&
+        strBetween(data.uid, 1, 128) &&
+        strBetween(data.email, 3, 200) &&
+        data.adminRole in ['super_admin', 'recruitment_admin', 'finance_admin'];
+    }
+
+    function isValidEmployeePublic(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'employeeCode', 'displayName', 'age', 'city', 'suburb',
+          'category', 'experienceYears', 'availabilityStatus', 'verificationStatus',
+          'isFeatured', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'employeeCode', 'displayName', 'age', 'gender', 'city', 'suburb',
+          'category', 'experienceYears', 'preferredSalaryMin', 'preferredSalaryMax',
+          'minAcceptableSalary', 'arrangement', 'accommodation', 'availabilityStatus',
+          'earliestStartDate', 'preferredOffDays', 'skills', 'languages', 'qualifications',
+          'bio', 'photoUrl', 'verificationStatus', 'isFeatured', 'featuredExpiresAt',
+          'ratingAvg', 'reviewCount', 'createdAt', 'updatedAt'
+        ]) &&
+        strBetween(data.ownerUid, 1, 128) &&
+        strBetween(data.employeeCode, 2, 40) &&
+        strBetween(data.displayName, 2, 80) &&
+        data.age is int && data.age >= 18 && data.age <= 80 &&
+        strBetween(data.city, 2, 80) &&
+        strBetween(data.suburb, 2, 80) &&
+        strBetween(data.category, 2, 80) &&
+        data.experienceYears is int && data.experienceYears >= 0 && data.experienceYears <= 60 &&
+        data.availabilityStatus in [
+          'Available immediately', 'Available from a specified date',
+          'Currently employed', 'Temporarily unavailable',
+          'Under placement process', 'Successfully placed'
+        ] &&
+        data.verificationStatus in [
+          'Unverified', 'Phone Verified', 'ID Verified',
+          'Reference Checked', 'Documents Verified', 'Fully Verified'
+        ] &&
+        data.isFeatured is bool &&
+        optStr(data, 'gender', 20) &&
+        optNum(data, 'preferredSalaryMin', 0, 20000) &&
+        optNum(data, 'preferredSalaryMax', 0, 20000) &&
+        optNum(data, 'minAcceptableSalary', 0, 20000) &&
+        optStr(data, 'arrangement', 60) &&
+        optStr(data, 'accommodation', 60) &&
+        optStr(data, 'earliestStartDate', 30) &&
+        optStr(data, 'preferredOffDays', 60) &&
+        optStr(data, 'skills', 400) &&
+        optStr(data, 'languages', 200) &&
+        optStr(data, 'qualifications', 300) &&
+        optStr(data, 'bio', 800) &&
+        (!( 'photoUrl' in data ) || (
+          data.photoUrl is string && (
+            data.photoUrl == '' ||
+            (data.photoUrl.size() <= 500 && data.photoUrl.matches('^(https?://|/).*')) ||
+            (data.photoUrl.size() <= 150000 && data.photoUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+          )
+        )) &&
+        optNum(data, 'ratingAvg', 0, 5) &&
+        optNum(data, 'reviewCount', 0, 100000);
+    }
+
+    function isValidEmployeeContact(data) {
+      return data.keys().hasAll(['ownerUid', 'employeeCode', 'fullName', 'phone', 'whatsapp', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerUid', 'employeeCode', 'fullName', 'phone', 'whatsapp',
+          'alternativeContact', 'residentialAddress', 'nationalIdMasked',
+          'maritalStatus', 'previousEmployer', 'referencesText',
+          'documentsSummary', 'updatedAt'
+        ]) &&
+        strBetween(data.ownerUid, 1, 128) &&
+        strBetween(data.employeeCode, 2, 40) &&
+        strBetween(data.fullName, 2, 120) &&
+        strBetween(data.phone, 5, 40) &&
+        strBetween(data.whatsapp, 5, 40) &&
+        optStr(data, 'alternativeContact', 60) &&
+        optStr(data, 'residentialAddress', 240) &&
+        optStr(data, 'nationalIdMasked', 40) &&
+        optStr(data, 'maritalStatus', 40) &&
+        optStr(data, 'previousEmployer', 200) &&
+        optStr(data, 'referencesText', 500) &&
+        optStr(data, 'documentsSummary', 600);
+    }
+
+    function isValidEmployer(data) {
+      return data.keys().hasAll(['ownerUid', 'clientCode', 'fullName', 'category', 'city', 'suburb', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerUid', 'clientCode', 'fullName', 'companyOrHousehold', 'category',
+          'phone', 'whatsapp', 'email', 'city', 'suburb', 'physicalAddress',
+          'preferredContact', 'verified', 'ratingAvg', 'reviewCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        strBetween(data.ownerUid, 1, 128) &&
+        strBetween(data.clientCode, 2, 40) &&
+        strBetween(data.fullName, 2, 120) &&
+        data.category in ['Individual household', 'Company', 'Hotel', 'Lodge', 'Organisation'] &&
+        strBetween(data.city, 2, 80) &&
+        strBetween(data.suburb, 2, 80) &&
+        optStr(data, 'companyOrHousehold', 120) &&
+        optStr(data, 'phone', 40) &&
+        optStr(data, 'whatsapp', 40) &&
+        optStr(data, 'email', 200) &&
+        optStr(data, 'physicalAddress', 240) &&
+        (!( 'preferredContact' in data ) || data.preferredContact in ['Phone', 'WhatsApp', 'Email']) &&
+        (!( 'verified' in data ) || data.verified is bool) &&
+        optNum(data, 'ratingAvg', 0, 5) &&
+        optNum(data, 'reviewCount', 0, 100000);
+    }
+
+    function isValidJob(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'jobCode', 'title', 'employerName', 'city', 'suburb',
+          'category', 'employmentType', 'accommodationType', 'salaryMin',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'jobCode', 'employerName', 'title', 'city', 'suburb',
+          'category', 'employmentType', 'accommodationType', 'workersRequired',
+          'preferredAgeRange', 'salaryMin', 'salaryMax', 'bedrooms', 'adults',
+          'children', 'workingHours', 'offDays', 'skillsRequired',
+          'experienceRequired', 'startDate', 'instructions', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        strBetween(data.ownerUid, 1, 128) &&
+        strBetween(data.jobCode, 2, 40) &&
+        strBetween(data.title, 3, 140) &&
+        strBetween(data.employerName, 2, 120) &&
+        strBetween(data.city, 2, 80) &&
+        strBetween(data.suburb, 2, 80) &&
+        strBetween(data.category, 2, 80) &&
+        strBetween(data.employmentType, 2, 40) &&
+        strBetween(data.accommodationType, 2, 40) &&
+        (data.salaryMin is int || data.salaryMin is float) && data.salaryMin >= 0 && data.salaryMin <= 50000 &&
+        data.status in ['Pending approval', 'Active', 'Applications received', 'Under recruitment', 'Filled', 'Expired', 'Cancelled'] &&
+        optNum(data, 'salaryMax', 0, 50000) &&
+        optNum(data, 'workersRequired', 1, 100) &&
+        optNum(data, 'bedrooms', 0, 50) &&
+        optNum(data, 'adults', 0, 100) &&
+        optNum(data, 'children', 0, 100) &&
+        optStr(data, 'preferredAgeRange', 40) &&
+        optStr(data, 'workingHours', 80) &&
+        optStr(data, 'offDays', 80) &&
+        optStr(data, 'skillsRequired', 400) &&
+        optStr(data, 'experienceRequired', 120) &&
+        optStr(data, 'startDate', 30) &&
+        optStr(data, 'instructions', 800);
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll([
+          'jobId', 'jobTitle', 'employerUid', 'employeeUid', 'employeeName',
+          'message', 'feeAmount', 'paymentStatus', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'jobId', 'jobTitle', 'employerUid', 'employeeUid', 'employeeCode',
+          'employeeName', 'message', 'feeAmount', 'paymentStatus', 'paymentRef',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        strBetween(data.jobId, 1, 128) &&
+        strBetween(data.jobTitle, 2, 140) &&
+        strBetween(data.employerUid, 1, 128) &&
+        strBetween(data.employeeUid, 1, 128) &&
+        strBetween(data.employeeName, 2, 100) &&
+        strBetween(data.message, 1, 800) &&
+        (data.feeAmount is int || data.feeAmount is float) && data.feeAmount >= 0 && data.feeAmount <= 1000 &&
+        data.paymentStatus in ['pending', 'paid', 'waived'] &&
+        data.status in ['Submitted', 'Received', 'Under review', 'Shortlisted', 'Interview scheduled', 'Selected', 'Rejected', 'Withdrawn', 'Successfully placed'] &&
+        optStr(data, 'employeeCode', 40) &&
+        optStr(data, 'paymentRef', 120);
+    }
+
+    function isValidPlacement(data) {
+      return data.keys().hasAll([
+          'placementCode', 'employeeName', 'employerName', 'jobCategory',
+          'monthlySalary', 'feePercent', 'totalFee', 'amountPaid', 'balance',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'placementCode', 'employeeCode', 'employeeName', 'employerName',
+          'jobCategory', 'placementDate', 'startDate', 'monthlySalary',
+          'feePercent', 'totalFee', 'amountPaid', 'balance', 'paymentDeadline',
+          'guaranteeExpiryDate', 'officerName', 'status',
+          'employerViewFeeDeducted', 'employeeFeePercent', 'employeeFeeAmount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        strBetween(data.placementCode, 2, 40) &&
+        strBetween(data.employeeName, 2, 120) &&
+        strBetween(data.employerName, 2, 120) &&
+        strBetween(data.jobCategory, 2, 80) &&
+        (data.monthlySalary is int || data.monthlySalary is float) && data.monthlySalary >= 0 && data.monthlySalary <= 50000 &&
+        (data.feePercent is int || data.feePercent is float) && data.feePercent >= 0 && data.feePercent <= 100 &&
+        (data.totalFee is int || data.totalFee is float) && data.totalFee >= 0 && data.totalFee <= 50000 &&
+        (data.amountPaid is int || data.amountPaid is float) && data.amountPaid >= 0 && data.amountPaid <= 50000 &&
+        (data.balance is int || data.balance is float) && data.balance >= 0 && data.balance <= 50000 &&
+        data.status in ['Pending payment', 'Partially paid', 'Paid', 'Completed', 'Replacement requested', 'Cancelled'] &&
+        optStr(data, 'employeeCode', 40) &&
+        optStr(data, 'placementDate', 30) &&
+        optStr(data, 'startDate', 30) &&
+        optStr(data, 'paymentDeadline', 30) &&
+        optStr(data, 'guaranteeExpiryDate', 30) &&
+        optStr(data, 'officerName', 100) &&
+        optNum(data, 'employerViewFeeDeducted', 0, 5000) &&
+        optNum(data, 'employeeFeePercent', 0, 100) &&
+        optNum(data, 'employeeFeeAmount', 0, 50000);
+    }
+
+    function isValidFollowUp(data) {
+      return data.keys().hasAll([
+          'placementCode', 'employeeName', 'employerName', 'followUpDate',
+          'method', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'placementId', 'placementCode', 'employeeName', 'employerName',
+          'followUpDate', 'nextFollowUpDate', 'contactPerson', 'method',
+          'feedback', 'challenges', 'actionRequired', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        strBetween(data.placementCode, 2, 40) &&
+        strBetween(data.employeeName, 2, 120) &&
+        strBetween(data.employerName, 2, 120) &&
+        strBetween(data.followUpDate, 4, 30) &&
+        data.method in ['Phone', 'WhatsApp', 'Email', 'Site Visit'] &&
+        data.status in ['Pending', 'Completed', 'Employer unavailable', 'Employee unavailable', 'Problem reported', 'Escalated', 'Resolved'] &&
+        optStr(data, 'placementId', 128) &&
+        optStr(data, 'nextFollowUpDate', 30) &&
+        optStr(data, 'contactPerson', 100) &&
+        optStr(data, 'feedback', 600) &&
+        optStr(data, 'challenges', 400) &&
+        optStr(data, 'actionRequired', 400);
+    }
+
+    function isValidReplacement(data) {
+      return data.keys().hasAll([
+          'placementCode', 'originalEmployeeName', 'employerName',
+          'complaintDate', 'reason', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'placementCode', 'originalEmployeeName', 'employerName',
+          'complaintDate', 'reason', 'guaranteePeriodDays',
+          'replacementEmployeeName', 'refundStatus', 'status',
+          'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        strBetween(data.placementCode, 2, 40) &&
+        strBetween(data.originalEmployeeName, 2, 120) &&
+        strBetween(data.employerName, 2, 120) &&
+        strBetween(data.complaintDate, 4, 30) &&
+        strBetween(data.reason, 3, 500) &&
+        data.status in ['New request', 'Under investigation', 'Approved', 'Candidate search', 'Replacement available', 'Completed', 'Refund requested', 'Closed'] &&
+        optNum(data, 'guaranteePeriodDays', 0, 365) &&
+        optStr(data, 'replacementEmployeeName', 120) &&
+        (!( 'refundStatus' in data ) || data.refundStatus in ['None', 'Requested', 'Approved', 'Refunded', 'Declined']) &&
+        optStr(data, 'notes', 600);
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'txCode', 'ownerUid', 'customerName', 'category', 'amount',
+          'currency', 'gateway', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'txCode', 'ownerUid', 'customerName', 'customerId', 'category',
+          'amount', 'currency', 'gateway', 'reference', 'status',
+          'relatedEntityId', 'receiptNumber', 'recordedBy', 'notes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        strBetween(data.txCode, 2, 40) &&
+        strBetween(data.ownerUid, 1, 128) &&
+        strBetween(data.customerName, 2, 120) &&
+        data.category in ['Employee subscription', 'Employer subscription', 'Job application', 'Placement fee', 'Home services booking', 'Other income', 'Refund'] &&
+        (data.amount is int || data.amount is float) && data.amount >= 0 && data.amount <= 100000 &&
+        strBetween(data.currency, 3, 10) &&
+        data.gateway in ['Paynow Zimbabwe', 'EcoCash', 'InnBucks', 'Payoneer', 'Bank Transfer', 'Cash / Office'] &&
+        data.status in ['pending', 'paid', 'failed', 'refunded'] &&
+        optStr(data, 'customerId', 60) &&
+        optStr(data, 'reference', 120) &&
+        optStr(data, 'relatedEntityId', 128) &&
+        optStr(data, 'receiptNumber', 40) &&
+        optStr(data, 'recordedBy', 120) &&
+        optStr(data, 'notes', 400);
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+          'targetType', 'targetId', 'targetName', 'reviewerUid',
+          'reviewerName', 'overallRating', 'comment', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'targetType', 'targetId', 'targetName', 'reviewerUid',
+          'reviewerName', 'overallRating', 'comment', 'status', 'createdAt'
+        ]) &&
+        data.targetType in ['employee', 'employer', 'service_provider'] &&
+        strBetween(data.targetId, 1, 128) &&
+        strBetween(data.targetName, 2, 120) &&
+        strBetween(data.reviewerUid, 1, 128) &&
+        strBetween(data.reviewerName, 2, 120) &&
+        (data.overallRating is int || data.overallRating is float) && data.overallRating >= 1 && data.overallRating <= 5 &&
+        strBetween(data.comment, 3, 600) &&
+        data.status in ['published', 'flagged', 'hidden'];
+    }
+
+    function isValidServiceProvider(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'providerCode', 'businessName', 'category',
+          'city', 'suburb', 'basePrice', 'unit', 'verified', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'providerCode', 'businessName', 'ownerName', 'supplierType',
+          'category', 'city', 'suburb', 'basePrice', 'unit', 'description', 'availability',
+          'portfolioSummary', 'portfolioUrl', 'verificationStatus',
+          'idSubmitted', 'policeClearanceSubmitted', 'companyProfileSubmitted',
+          'certificateOfIncSubmitted', 'portfolioSubmitted',
+          'idVerified', 'policeClearanceVerified', 'companyProfileVerified',
+          'certificateOfIncVerified', 'portfolioVerified',
+          'verified', 'ratingAvg', 'reviewCount', 'createdAt', 'updatedAt'
+        ]) &&
+        strBetween(data.ownerUid, 1, 128) &&
+        strBetween(data.providerCode, 2, 40) &&
+        strBetween(data.businessName, 2, 120) &&
+        strBetween(data.category, 2, 80) &&
+        strBetween(data.city, 2, 80) &&
+        strBetween(data.suburb, 2, 80) &&
+        (data.basePrice is int || data.basePrice is float) && data.basePrice >= 0 && data.basePrice <= 50000 &&
+        strBetween(data.unit, 1, 40) &&
+        data.verified is bool &&
+        (!( 'supplierType' in data ) || data.supplierType in ['Individual', 'Company']) &&
+        (!( 'verificationStatus' in data ) || data.verificationStatus in ['Pending Verification', 'Documents Under Review', 'Verified & Traceable', 'Rejected']) &&
+        optStr(data, 'ownerName', 100) &&
+        optStr(data, 'description', 500) &&
+        optStr(data, 'availability', 60) &&
+        optStr(data, 'portfolioSummary', 500) &&
+        optStr(data, 'portfolioUrl', 500) &&
+        optBool(data, 'idSubmitted') &&
+        optBool(data, 'policeClearanceSubmitted') &&
+        optBool(data, 'companyProfileSubmitted') &&
+        optBool(data, 'certificateOfIncSubmitted') &&
+        optBool(data, 'portfolioSubmitted') &&
+        optBool(data, 'idVerified') &&
+        optBool(data, 'policeClearanceVerified') &&
+        optBool(data, 'companyProfileVerified') &&
+        optBool(data, 'certificateOfIncVerified') &&
+        optBool(data, 'portfolioVerified') &&
+        optNum(data, 'ratingAvg', 0, 5) &&
+        optNum(data, 'reviewCount', 0, 100000);
+    }
+
+    function isValidServiceProviderContact(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'providerCode', 'contactName', 'phone', 'whatsapp', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'providerCode', 'contactName', 'phone', 'whatsapp',
+          'email', 'physicalAddress', 'updatedAt'
+        ]) &&
+        strBetween(data.ownerUid, 1, 128) &&
+        strBetween(data.providerCode, 2, 40) &&
+        strBetween(data.contactName, 2, 120) &&
+        strBetween(data.phone, 5, 40) &&
+        strBetween(data.whatsapp, 5, 40) &&
+        optStr(data, 'email', 200) &&
+        optStr(data, 'physicalAddress', 240);
+    }
+
+    function isValidServiceProviderDocs(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'providerCode', 'supplierType', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'providerCode', 'supplierType',
+          'nationalIdNumber', 'idDocUrl',
+          'policeClearanceRef', 'policeDocUrl',
+          'companyProfileSummary', 'companyProfileUrl',
+          'certificateOfIncRef', 'certificateOfIncUrl',
+          'portfolioSummary', 'portfolioUrl', 'portfolioDocUrl',
+          'adminReviewNotes', 'updatedAt'
+        ]) &&
+        strBetween(data.ownerUid, 1, 128) &&
+        strBetween(data.providerCode, 2, 40) &&
+        data.supplierType in ['Individual', 'Company'] &&
+        optStr(data, 'nationalIdNumber', 60) &&
+        optDocUrl(data, 'idDocUrl') &&
+        optStr(data, 'policeClearanceRef', 80) &&
+        optDocUrl(data, 'policeDocUrl') &&
+        optStr(data, 'companyProfileSummary', 600) &&
+        optDocUrl(data, 'companyProfileUrl') &&
+        optStr(data, 'certificateOfIncRef', 80) &&
+        optDocUrl(data, 'certificateOfIncUrl') &&
+        optStr(data, 'portfolioSummary', 600) &&
+        optStr(data, 'portfolioUrl', 500) &&
+        optDocUrl(data, 'portfolioDocUrl') &&
+        optStr(data, 'adminReviewNotes', 500);
+    }
+
+    function isValidServiceBooking(data) {
+      return data.keys().hasAll([
+          'bookingCode', 'providerId', 'providerName', 'customerUid',
+          'customerName', 'serviceCategory', 'location', 'preferredDate',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'bookingCode', 'providerId', 'providerName', 'providerOwnerUid',
+          'customerUid', 'customerName', 'customerPhone', 'serviceCategory',
+          'location', 'preferredDate', 'notes', 'quotedPrice',
+          'commissionPercent', 'minFeeAmount', 'commissionAmount',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        strBetween(data.bookingCode, 2, 40) &&
+        strBetween(data.providerId, 1, 128) &&
+        strBetween(data.providerName, 2, 120) &&
+        strBetween(data.customerUid, 1, 128) &&
+        strBetween(data.customerName, 2, 120) &&
+        strBetween(data.serviceCategory, 2, 80) &&
+        strBetween(data.location, 2, 160) &&
+        strBetween(data.preferredDate, 4, 30) &&
+        data.status in ['Quote requested', 'Quoted', 'Booked', 'In progress', 'Completed', 'Cancelled'] &&
+        optStr(data, 'providerOwnerUid', 128) &&
+        optStr(data, 'customerPhone', 40) &&
+        optStr(data, 'notes', 500) &&
+        optNum(data, 'quotedPrice', 0, 50000) &&
+        optNum(data, 'commissionPercent', 0, 100) &&
+        optNum(data, 'minFeeAmount', 0, 5000) &&
+        optNum(data, 'commissionAmount', 0, 50000);
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll([
+          'employeeSubPrice', 'employerSubPrice', 'placementFeePercent',
+          'jobApplicationFee', 'homeServiceCommissionPercent',
+          'subscriptionDays', 'guaranteePeriodDays', 'currency', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'employeeSubPrice', 'employerSubPrice', 'placementFeePercent',
+          'employeePlacementFeePercent',
+          'jobApplicationFee', 'applicationPackagePrice', 'applicationPackageCount',
+          'homeServiceCommissionPercent', 'homeServiceMinJobFee',
+          'homeServiceDayPassPrice', 'homeServiceMonthPassPrice',
+          'jobAdFee', 'subscriptionDays', 'guaranteePeriodDays',
+          'currency', 'updatedAt', 'updatedBy'
+        ]) &&
+        (data.employeeSubPrice is int || data.employeeSubPrice is float) && data.employeeSubPrice >= 0 && data.employeeSubPrice <= 1000 &&
+        (data.employerSubPrice is int || data.employerSubPrice is float) && data.employerSubPrice >= 0 && data.employerSubPrice <= 5000 &&
+        (data.placementFeePercent is int || data.placementFeePercent is float) && data.placementFeePercent >= 0 && data.placementFeePercent <= 100 &&
+        optNum(data, 'employeePlacementFeePercent', 0, 100) &&
+        (data.jobApplicationFee is int || data.jobApplicationFee is float) && data.jobApplicationFee >= 0 && data.jobApplicationFee <= 500 &&
+        (data.homeServiceCommissionPercent is int || data.homeServiceCommissionPercent is float) && data.homeServiceCommissionPercent >= 0 && data.homeServiceCommissionPercent <= 100 &&
+        optNum(data, 'homeServiceMinJobFee', 0, 5000) &&
+        optNum(data, 'homeServiceDayPassPrice', 0, 1000) &&
+        optNum(data, 'homeServiceMonthPassPrice', 0, 5000) &&
+        data.subscriptionDays is int && data.subscriptionDays >= 1 && data.subscriptionDays <= 365 &&
+        data.guaranteePeriodDays is int && data.guaranteePeriodDays >= 0 && data.guaranteePeriodDays <= 365 &&
+        strBetween(data.currency, 3, 10) &&
+        optNum(data, 'applicationPackagePrice', 0, 1000) &&
+        optNum(data, 'applicationPackageCount', 1, 500) &&
+        optNum(data, 'jobAdFee', 0, 1000) &&
+        optStr(data, 'updatedBy', 120);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['changedByUid', 'changedByEmail', 'action', 'createdAt']) &&
+        data.keys().hasOnly(['changedByUid', 'changedByEmail', 'action', 'settingKey', 'oldValue', 'newValue', 'createdAt']) &&
+        strBetween(data.changedByUid, 1, 128) &&
+        strBetween(data.changedByEmail, 3, 200) &&
+        strBetween(data.action, 2, 120) &&
+        optStr(data, 'settingKey', 80) &&
+        optStr(data, 'oldValue', 240) &&
+        optStr(data, 'newValue', 240);
+    }
+
+    function isValidCommsTemplates(data) {
+      return data.keys().hasAll([
+          'employerRenewal', 'employeeRenewal', 'placementBalance',
+          'interviewInvite', 'followUpCheckIn', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'employerRenewal', 'employeeRenewal', 'placementBalance',
+          'interviewInvite', 'followUpCheckIn', 'updatedBy', 'updatedAt'
+        ]) &&
+        strBetween(data.employerRenewal, 5, 800) &&
+        strBetween(data.employeeRenewal, 5, 800) &&
+        strBetween(data.placementBalance, 5, 800) &&
+        strBetween(data.interviewInvite, 5, 800) &&
+        strBetween(data.followUpCheckIn, 5, 800) &&
+        optStr(data, 'updatedBy', 120);
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['title', 'message', 'audience', 'tone', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'message', 'audience', 'tone', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+        strBetween(data.title, 2, 120) &&
+        strBetween(data.message, 4, 400) &&
+        data.audience in ['All users', 'Employers', 'Job seekers', 'Service providers'] &&
+        data.tone in ['info', 'success', 'warning'] &&
+        data.active is bool &&
+        optStr(data, 'createdBy', 120);
+    }
+
+    function isValidAiSettings(data) {
+      return data.keys().hasAll([
+          'enabled', 'briefEnabled', 'screeningAssistEnabled',
+          'copyAssistEnabled', 'model', 'tone', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'enabled', 'briefEnabled', 'screeningAssistEnabled',
+          'copyAssistEnabled', 'model', 'tone', 'customInstructions',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.enabled is bool &&
+        data.briefEnabled is bool &&
+        data.screeningAssistEnabled is bool &&
+        data.copyAssistEnabled is bool &&
+        data.model in ['gemini-helium', 'gemini-3.5-flash-lite'] &&
+        data.tone in ['executive', 'concise', 'detailed'] &&
+        optStr(data, 'customInstructions', 600) &&
+        optStr(data, 'updatedBy', 120);
+    }
+
+    function isValidCategoriesSettings(data) {
+      return data.keys().hasAll(['domesticCategories', 'homeServiceCategories', 'updatedAt']) &&
+        data.keys().hasOnly(['domesticCategories', 'homeServiceCategories', 'updatedBy', 'updatedAt']) &&
+        data.domesticCategories is list && data.domesticCategories.size() >= 1 && data.domesticCategories.size() <= 40 &&
+        data.homeServiceCategories is list && data.homeServiceCategories.size() >= 1 && data.homeServiceCategories.size() <= 40 &&
+        optStr(data, 'updatedBy', 120);
+    }
+
+    function isValidCmsSettings(data) {
+      return data.keys().hasAll([
+          'heroEyebrow', 'heroHeadline', 'heroSubheadline',
+          'aboutHeading', 'aboutParagraph1', 'aboutParagraph2',
+          'contactAddress', 'contactEmail', 'contactHours', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'heroEyebrow', 'heroHeadline', 'heroSubheadline',
+          'howItWorksSubtitle', 'aboutHeading', 'aboutParagraph1',
+          'aboutParagraph2', 'contactAddress', 'contactEmail',
+          'contactHours', 'contactWhatsAppNote', 'footerTagline',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        strBetween(data.heroEyebrow, 2, 160) &&
+        strBetween(data.heroHeadline, 2, 160) &&
+        strBetween(data.heroSubheadline, 2, 400) &&
+        strBetween(data.aboutHeading, 2, 180) &&
+        strBetween(data.aboutParagraph1, 4, 800) &&
+        strBetween(data.aboutParagraph2, 4, 800) &&
+        strBetween(data.contactAddress, 2, 200) &&
+        strBetween(data.contactEmail, 3, 200) &&
+        strBetween(data.contactHours, 2, 120) &&
+        optStr(data, 'howItWorksSubtitle', 280) &&
+        optStr(data, 'contactWhatsAppNote', 400) &&
+        optStr(data, 'footerTagline', 200) &&
+        optStr(data, 'updatedBy', 120);
+    }
+
+    function isValidAdBanner(data) {
+      return data.keys().hasAll(['title', 'sponsor', 'slot', 'ctaLabel', 'targetUrl', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'description', 'sponsor', 'slot', 'ctaLabel', 'targetUrl', 'pricePaid', 'active', 'expiresAt', 'createdBy', 'createdAt', 'updatedAt']) &&
+        strBetween(data.title, 2, 120) &&
+        strBetween(data.sponsor, 2, 100) &&
+        data.slot in ['homepage_banner', 'workers_top', 'jobs_top', 'services_top'] &&
+        strBetween(data.ctaLabel, 1, 40) &&
+        strBetween(data.targetUrl, 1, 300) &&
+        data.active is bool &&
+        optStr(data, 'description', 280) &&
+        optNum(data, 'pricePaid', 0, 50000) &&
+        optStr(data, 'expiresAt', 30) &&
+        optStr(data, 'createdBy', 120);
+    }
+
+    function isValidPaynowConfig(data) {
+      return data.keys().hasAll(['integrationId', 'integrationKey', 'updatedAt']) &&
+        data.keys().hasOnly(['integrationId', 'integrationKey', 'returnUrl', 'resultUrl', 'updatedBy', 'updatedAt']) &&
+        strBetween(data.integrationId, 2, 32) &&
+        strBetween(data.integrationKey, 8, 160) &&
+        optStr(data, 'returnUrl', 300) &&
+        optStr(data, 'resultUrl', 300) &&
+        optStr(data, 'updatedBy', 120);
+    }
+
+    // ---------------------------------------------------------
+    // Connection check doc
+    // ---------------------------------------------------------
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+    }
+
+    // ---------------------------------------------------------
+    // Users & Admin Roster
+    // ---------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (uid == request.auth.uid || isAnyAdmin());
+      allow list: if isAnyAdmin();
+      allow create: if isValidId(uid) && isVerified() &&
+        uid == request.auth.uid &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        (
+          (incoming().role in ['employer', 'employee', 'service_provider'] &&
+            (!('verified' in incoming()) || incoming().verified == false) &&
+            (!('employerSubStatus' in incoming()) || incoming().employerSubStatus == 'none') &&
+            (!('employeeFeaturedStatus' in incoming()) || incoming().employeeFeaturedStatus == 'none') &&
+            (!('serviceContactSubStatus' in incoming()) || incoming().serviceContactSubStatus == 'none')) ||
+          isBootstrappedAdmin()
+        );
+      allow update: if isValidId(uid) && isVerified() && isValidUserAccount(incoming()) && (
+        isSuperAdmin() ||
+        isFinanceAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+          'employerSubStatus', 'employerSubExpiresAt',
+          'employeeFeaturedStatus', 'employeeFeaturedExpiresAt',
+          'serviceContactSubStatus', 'serviceContactSubExpiresAt',
+          'applicationCredits', 'updatedAt'
+        ]) ||
+        isRecruitmentAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'updatedAt']) ||
+        (uid == request.auth.uid &&
+          incoming().uid == existing().uid &&
+          incoming().role == existing().role &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'city', 'suburb', 'updatedAt']))
+      );
+      allow delete: if isValidId(uid) && isSuperAdmin();
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (uid == request.auth.uid || isAnyAdmin());
+      allow list: if isSuperAdmin();
+      allow create, update: if isValidId(uid) && isSuperAdmin() && isValidAdminRecord(incoming());
+      allow delete: if isValidId(uid) && isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Employees (Public profiles — NO PII!)
+    // ---------------------------------------------------------
+    match /employees/{employeeId} {
+      allow get: if isValidId(employeeId);
+      allow list: if resource.data.availabilityStatus != '';
+      allow create: if isValidId(employeeId) && isVerified() && isValidEmployeePublic(incoming()) && (
+        isRecruitmentAdmin() ||
+        (incoming().ownerUid == request.auth.uid &&
+          incoming().verificationStatus == 'Unverified' &&
+          incoming().isFeatured == false)
+      );
+      allow update: if isValidId(employeeId) && isVerified() && isValidEmployeePublic(incoming()) && (
+        isRecruitmentAdmin() ||
+        (isFinanceAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['isFeatured', 'featuredExpiresAt', 'updatedAt'])) ||
+        (existing().ownerUid == request.auth.uid &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'age', 'gender', 'city', 'suburb', 'category',
+            'experienceYears', 'preferredSalaryMin', 'preferredSalaryMax',
+            'minAcceptableSalary', 'arrangement', 'accommodation',
+            'availabilityStatus', 'earliestStartDate', 'preferredOffDays',
+            'skills', 'languages', 'qualifications', 'bio', 'photoUrl', 'updatedAt'
+          ]))
+      );
+      allow delete: if isValidId(employeeId) && isRecruitmentAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Protected Employee Contacts (Isolated PII!)
+    // ---------------------------------------------------------
+    match /employeeContacts/{employeeId} {
+      allow get: if isValidId(employeeId) && isSignedIn() && (
+        isAnyAdmin() ||
+        existing().ownerUid == request.auth.uid ||
+        hasActiveEmployerSub()
+      );
+      allow list: if isAnyAdmin();
+      allow create: if isValidId(employeeId) && isVerified() && isValidEmployeeContact(incoming()) && (
+        isRecruitmentAdmin() ||
+        incoming().ownerUid == request.auth.uid
+      );
+      allow update: if isValidId(employeeId) && isVerified() && isValidEmployeeContact(incoming()) && (
+        isRecruitmentAdmin() ||
+        (existing().ownerUid == request.auth.uid && incoming().ownerUid == existing().ownerUid)
+      );
+      allow delete: if isValidId(employeeId) && isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Employers / Clients
+    // ---------------------------------------------------------
+    match /employers/{employerId} {
+      allow get: if isValidId(employerId) && isSignedIn() && (isAnyAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isAnyAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(employerId) && isVerified() && isValidEmployer(incoming()) && (
+        isRecruitmentAdmin() ||
+        (incoming().ownerUid == request.auth.uid && (!('verified' in incoming()) || incoming().verified == false))
+      );
+      allow update: if isValidId(employerId) && isVerified() && isValidEmployer(incoming()) && (
+        isRecruitmentAdmin() ||
+        (existing().ownerUid == request.auth.uid &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'companyOrHousehold', 'category', 'phone', 'whatsapp',
+            'email', 'city', 'suburb', 'physicalAddress', 'preferredContact', 'updatedAt'
+          ]))
+      );
+      allow delete: if isValidId(employerId) && isRecruitmentAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Jobs
+    // ---------------------------------------------------------
+    match /jobs/{jobId} {
+      allow get: if isValidId(jobId);
+      allow list: if resource.data.status != 'Cancelled' || isAnyAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(jobId) && isVerified() && isValidJob(incoming()) && (
+        isRecruitmentAdmin() ||
+        incoming().ownerUid == request.auth.uid
+      );
+      allow update: if isValidId(jobId) && isVerified() && isValidJob(incoming()) && (
+        isRecruitmentAdmin() ||
+        (existing().ownerUid == request.auth.uid &&
+          incoming().ownerUid == existing().ownerUid &&
+          existing().status != 'Filled' &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'city', 'suburb', 'category', 'employmentType', 'accommodationType',
+            'workersRequired', 'preferredAgeRange', 'salaryMin', 'salaryMax',
+            'bedrooms', 'adults', 'children', 'workingHours', 'offDays',
+            'skillsRequired', 'experienceRequired', 'startDate', 'instructions',
+            'status', 'updatedAt'
+          ]))
+      );
+      allow delete: if isValidId(jobId) && (isRecruitmentAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
+    }
+
+    // ---------------------------------------------------------
+    // Job Applications
+    // ---------------------------------------------------------
+    match /applications/{applicationId} {
+      allow get: if isValidId(applicationId) && isSignedIn() && (
+        isAnyAdmin() ||
+        existing().employeeUid == request.auth.uid ||
+        existing().employerUid == request.auth.uid
+      );
+      allow list: if isAnyAdmin() || (
+        isSignedIn() && (
+          resource.data.employeeUid == request.auth.uid ||
+          resource.data.employerUid == request.auth.uid
+        )
+      );
+      allow create: if isValidId(applicationId) && isVerified() && isValidApplication(incoming()) && (
+        isRecruitmentAdmin() ||
+        (incoming().employeeUid == request.auth.uid &&
+          incoming().status == 'Submitted' &&
+          incoming().paymentStatus in ['pending', 'waived'])
+      );
+      allow update: if isValidId(applicationId) && isVerified() && isValidApplication(incoming()) && (
+        isRecruitmentAdmin() ||
+        (isFinanceAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentRef', 'updatedAt'])) ||
+        (existing().employerUid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+        (existing().employeeUid == request.auth.uid &&
+          incoming().status == 'Withdrawn' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+      );
+      allow delete: if isValidId(applicationId) && isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Placements, Follow-ups, Replacements (Internal Staff)
+    // ---------------------------------------------------------
+    match /placements/{placementId} {
+      allow get: if isValidId(placementId) && isAnyAdmin();
+      allow list: if isAnyAdmin();
+      allow create: if isValidId(placementId) && isRecruitmentAdmin() && isValidPlacement(incoming());
+      allow update: if isValidId(placementId) && (isRecruitmentAdmin() || isFinanceAdmin()) && isValidPlacement(incoming());
+      allow delete: if isValidId(placementId) && isSuperAdmin();
+    }
+
+    match /followUps/{followUpId} {
+      allow get: if isValidId(followUpId) && isAnyAdmin();
+      allow list: if isAnyAdmin();
+      allow create, update: if isValidId(followUpId) && isRecruitmentAdmin() && isValidFollowUp(incoming());
+      allow delete: if isValidId(followUpId) && isSuperAdmin();
+    }
+
+    match /replacements/{replacementId} {
+      allow get: if isValidId(replacementId) && isAnyAdmin();
+      allow list: if isAnyAdmin();
+      allow create, update: if isValidId(replacementId) && (isRecruitmentAdmin() || isFinanceAdmin()) && isValidReplacement(incoming());
+      allow delete: if isValidId(replacementId) && isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Financial Ledger (Transactions)
+    // ---------------------------------------------------------
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (isFinanceAdmin() || isSuperAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isFinanceAdmin() || isSuperAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(txId) && isVerified() && isValidTransaction(incoming()) && (
+        isFinanceAdmin() ||
+        (incoming().ownerUid == request.auth.uid && incoming().status == 'pending')
+      );
+      allow update: if isValidId(txId) && isFinanceAdmin() && isValidTransaction(incoming());
+      allow delete: if isValidId(txId) && isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Reviews (Two-Way Ratings)
+    // ---------------------------------------------------------
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if resource.data.status == 'published' || isAnyAdmin();
+      allow create: if isValidId(reviewId) && isVerified() && isValidReview(incoming()) &&
+        incoming().reviewerUid == request.auth.uid &&
+        incoming().status == 'published';
+      allow update: if isValidId(reviewId) && isRecruitmentAdmin() && isValidReview(incoming());
+      allow delete: if isValidId(reviewId) && isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Home Services Marketplace
+    // ---------------------------------------------------------
+    match /serviceProviders/{providerId} {
+      allow get: if isValidId(providerId);
+      allow list: if resource.data.providerCode != '';
+      allow create: if isValidId(providerId) && isVerified() && isValidServiceProvider(incoming()) && (
+        isRecruitmentAdmin() ||
+        (incoming().ownerUid == request.auth.uid &&
+          incoming().verified == false &&
+          (!('idVerified' in incoming()) || incoming().idVerified == false) &&
+          (!('policeClearanceVerified' in incoming()) || incoming().policeClearanceVerified == false) &&
+          (!('companyProfileVerified' in incoming()) || incoming().companyProfileVerified == false) &&
+          (!('certificateOfIncVerified' in incoming()) || incoming().certificateOfIncVerified == false) &&
+          (!('portfolioVerified' in incoming()) || incoming().portfolioVerified == false) &&
+          (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['Pending Verification', 'Documents Under Review']))
+      );
+      allow update: if isValidId(providerId) && isVerified() && isValidServiceProvider(incoming()) && (
+        isRecruitmentAdmin() ||
+        (existing().ownerUid == request.auth.uid &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'businessName', 'ownerName', 'supplierType', 'category', 'city', 'suburb',
+            'basePrice', 'unit', 'description', 'availability',
+            'portfolioSummary', 'portfolioUrl',
+            'idSubmitted', 'policeClearanceSubmitted', 'companyProfileSubmitted',
+            'certificateOfIncSubmitted', 'portfolioSubmitted',
+            'verificationStatus', 'updatedAt'
+          ]) &&
+          (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['Pending Verification', 'Documents Under Review']))
+      );
+      allow delete: if isValidId(providerId) && isRecruitmentAdmin();
+    }
+
+    match /serviceProviderContacts/{providerId} {
+      allow get: if isValidId(providerId) && isSignedIn() && (
+        isAnyAdmin() ||
+        existing().ownerUid == request.auth.uid ||
+        hasActiveServiceContactSub()
+      );
+      allow list: if isAnyAdmin();
+      allow create: if isValidId(providerId) && isVerified() && isValidServiceProviderContact(incoming()) && (
+        isRecruitmentAdmin() ||
+        incoming().ownerUid == request.auth.uid
+      );
+      allow update: if isValidId(providerId) && isVerified() && isValidServiceProviderContact(incoming()) && (
+        isRecruitmentAdmin() ||
+        (existing().ownerUid == request.auth.uid && incoming().ownerUid == existing().ownerUid)
+      );
+      allow delete: if isValidId(providerId) && isSuperAdmin();
+    }
+
+    match /serviceProviderDocs/{providerId} {
+      allow get: if isValidId(providerId) && isSignedIn() && (
+        isAnyAdmin() ||
+        existing().ownerUid == request.auth.uid
+      );
+      allow list: if isAnyAdmin();
+      allow create: if isValidId(providerId) && isVerified() && isValidServiceProviderDocs(incoming()) && (
+        isRecruitmentAdmin() ||
+        incoming().ownerUid == request.auth.uid
+      );
+      allow update: if isValidId(providerId) && isVerified() && isValidServiceProviderDocs(incoming()) && (
+        isRecruitmentAdmin() ||
+        (existing().ownerUid == request.auth.uid && incoming().ownerUid == existing().ownerUid)
+      );
+      allow delete: if isValidId(providerId) && isSuperAdmin();
+    }
+
+    match /serviceBookings/{bookingId} {
+      allow get: if isValidId(bookingId) && isSignedIn() && (
+        isAnyAdmin() ||
+        existing().customerUid == request.auth.uid ||
+        existing().providerOwnerUid == request.auth.uid
+      );
+      allow list: if isAnyAdmin() || (
+        isSignedIn() && (
+          resource.data.customerUid == request.auth.uid ||
+          resource.data.providerOwnerUid == request.auth.uid
+        )
+      );
+      allow create: if isValidId(bookingId) && isVerified() && isValidServiceBooking(incoming()) &&
+        incoming().customerUid == request.auth.uid;
+      allow update: if isValidId(bookingId) && isVerified() && isValidServiceBooking(incoming()) && (
+        isAnyAdmin() ||
+        (existing().providerOwnerUid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['quotedPrice', 'status', 'updatedAt'])) ||
+        (existing().customerUid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']))
+      );
+      allow delete: if isValidId(bookingId) && isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // System Settings & Audit Logs
+    // ---------------------------------------------------------
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && (
+        settingId in ['pricing', 'cms', 'categories'] ||
+        (settingId in ['comms', 'ai'] && isAnyAdmin())
+      );
+      allow create, update: if isValidId(settingId) && (
+        (settingId == 'pricing' && isSuperAdmin() && isValidSettings(incoming())) ||
+        (settingId == 'ai' && isSuperAdmin() && isValidAiSettings(incoming())) ||
+        (settingId == 'comms' && isRecruitmentAdmin() && isValidCommsTemplates(incoming())) ||
+        (settingId == 'categories' && isRecruitmentAdmin() && isValidCategoriesSettings(incoming())) ||
+        (settingId == 'cms' && isSuperAdmin() && isValidCmsSettings(incoming()))
+      );
+      allow delete: if false;
+    }
+
+    match /ads/{adId} {
+      allow get: if isValidId(adId) && (resource.data.active == true || isAnyAdmin());
+      allow list: if resource.data.active == true || isAnyAdmin();
+      allow create, update: if isValidId(adId) && (isSuperAdmin() || isFinanceAdmin()) && isValidAdBanner(incoming());
+      allow delete: if isValidId(adId) && (isSuperAdmin() || isFinanceAdmin());
+    }
+
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (resource.data.active == true || isAnyAdmin());
+      allow list: if resource.data.active == true || isAnyAdmin();
+      allow create, update: if isValidId(announcementId) && isRecruitmentAdmin() && isValidAnnouncement(incoming());
+      allow delete: if isValidId(announcementId) && isRecruitmentAdmin();
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAnyAdmin();
+      allow list: if isAnyAdmin();
+      allow create: if isValidId(logId) && isAnyAdmin() && isValidAuditLog(incoming()) &&
+        incoming().changedByUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Private Server Secrets Fallback (Super Admin Only!)
+    // ---------------------------------------------------------
+    match /privateConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'paynow' && isSuperAdmin();
+      allow list: if false;
+      allow create, update: if isValidId(configId) && configId == 'paynow' && isSuperAdmin() && isValidPaynowConfig(incoming());
+      allow delete: if isValidId(configId) && configId == 'paynow' && isSuperAdmin();
+    }
+  }
+}
